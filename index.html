@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Little Storyteller</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white p-6 rounded-3xl shadow-xl w-full max-w-2xl lg:max-w-4xl space-y-6">
+        <h1 class="text-4xl font-bold text-center text-indigo-700">My Little Storyteller 🌟</h1>
+        <p class="text-center text-gray-600">Create a personalized, interactive story with your daughter.</p>
+
+        <div id="storyForm" class="space-y-4">
+            <div class="flex flex-col md:flex-row gap-4">
+                <input id="mainCharacter" type="text" placeholder="Main Character's Name (e.g., Lily)" class="flex-1 p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <input id="setting" type="text" placeholder="Setting (e.g., a magical forest)" class="flex-1 p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
+            <div class="flex items-center gap-2">
+                <textarea id="keywords" rows="2" placeholder="Keywords (e.g., a talking bunny, a shimmering star)" class="flex-1 p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+                <button id="suggestKeywordsBtn" class="px-4 py-3 bg-indigo-200 text-indigo-700 font-semibold rounded-xl hover:bg-indigo-300 transition duration-300 transform hover:scale-105 whitespace-nowrap">
+                    Suggest Keywords ✨
+                </button>
+            </div>
+            <textarea id="moral" rows="1" placeholder="Optional: A moral for the story (e.g., sharing is caring)" class="w-full p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+            <div class="flex flex-col md:flex-row gap-2">
+                <button id="generateStoryBtn" class="w-full md:w-auto px-6 py-3 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition duration-300 transform hover:scale-105">
+                    Generate New Story ✨
+                </button>
+                <div class="flex gap-2 w-full md:w-auto">
+                    <button id="playAudioBtn" class="flex-1 px-4 py-3 bg-green-500 text-white font-semibold rounded-xl hover:bg-green-600 transition duration-300 transform hover:scale-105 disabled:bg-gray-400" disabled>Play Story 🔊</button>
+                    <button id="pauseAudioBtn" class="flex-1 px-4 py-3 bg-red-500 text-white font-semibold rounded-xl hover:bg-red-600 transition duration-300 transform hover:scale-105 disabled:bg-gray-400" disabled>Pause ⏸️</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="storyContainer" class="bg-gray-50 p-6 rounded-2xl shadow-inner max-h-[500px] overflow-y-auto hidden">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-bold text-indigo-700">The Story</h3>
+                <button id="summarizeStoryBtn" class="px-4 py-2 bg-purple-500 text-white font-semibold rounded-xl hover:bg-purple-600 transition duration-300 transform hover:scale-105">
+                    Summarize Story ✨
+                </button>
+            </div>
+            <p id="storyContent" class="text-gray-800 text-lg leading-relaxed whitespace-pre-wrap"></p>
+            <div id="choicesContainer" class="flex flex-col space-y-2 mt-4"></div>
+        </div>
+
+        <div id="loadingIndicator" class="text-center text-indigo-500 font-medium hidden">
+            <p>Generating your story... this may take a moment.</p>
+        </div>
+
+        <div id="messageBox" class="p-4 rounded-xl text-center font-medium transition-all duration-300 hidden"></div>
+
+        <div id="previousStoriesContainer" class="mt-8 space-y-4">
+            <h2 class="text-2xl font-bold text-center text-indigo-700">Previous Stories 📚</h2>
+            <div id="storyList" class="space-y-2">
+                <p id="noStoriesMessage" class="text-center text-gray-500 italic">No saved stories yet.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, collection, query, onSnapshot, getDocs, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase config is globally provided by the environment.
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let app, db, auth, userId = null;
+        let audioContext, audioSource, audioPlayer, currentStoryId = null;
+        let isAudioPlaying = false;
+
+        const storyContainer = document.getElementById('storyContainer');
+        const storyContent = document.getElementById('storyContent');
+        const choicesContainer = document.getElementById('choicesContainer');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const messageBox = document.getElementById('messageBox');
+        const generateStoryBtn = document.getElementById('generateStoryBtn');
+        const playAudioBtn = document.getElementById('playAudioBtn');
+        const pauseAudioBtn = document.getElementById('pauseAudioBtn');
+        const storyList = document.getElementById('storyList');
+        const noStoriesMessage = document.getElementById('noStoriesMessage');
+        const suggestKeywordsBtn = document.getElementById('suggestKeywordsBtn');
+        const summarizeStoryBtn = document.getElementById('summarizeStoryBtn');
+        const keywordsTextarea = document.getElementById('keywords');
+        const mainCharacterInput = document.getElementById('mainCharacter');
+        const settingInput = document.getElementById('setting');
+
+        // Function to show a message in the UI
+        function showMessage(message, type = 'info') {
+            messageBox.textContent = message;
+            messageBox.classList.remove('hidden', 'bg-red-100', 'text-red-700', 'bg-green-100', 'text-green-700', 'bg-blue-100', 'text-blue-700');
+            if (type === 'error') {
+                messageBox.classList.add('bg-red-100', 'text-red-700');
+            } else if (type === 'success') {
+                messageBox.classList.add('bg-green-100', 'text-green-700');
+            } else {
+                messageBox.classList.add('bg-blue-100', 'text-blue-700');
+            }
+            setTimeout(() => {
+                messageBox.classList.add('hidden');
+            }, 5000);
+        }
+
+        // Initialize Firebase
+        if (Object.keys(firebaseConfig).length > 0) {
+            app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+            
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    userId = user.uid;
+                    console.log("Firebase Auth State Changed. User ID:", userId);
+                    loadStoriesFromFirestore();
+                } else {
+                    if (initialAuthToken) {
+                        try {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                        } catch (error) {
+                            console.error("Custom token sign-in failed:", error);
+                            await signInAnonymously(auth);
+                        }
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                }
+            });
+        } else {
+            showMessage("Firebase config is missing. Stories will not be saved.", "error");
+        }
+
+        // Function to convert PCM audio data to a WAV blob
+        function pcmToWav(pcmData, sampleRate) {
+            const dataLength = pcmData.length * 2;
+            const buffer = new ArrayBuffer(44 + dataLength);
+            const view = new DataView(buffer);
+            let offset = 0;
+
+            function writeString(str) {
+                for (let i = 0; i < str.length; i++) {
+                    view.setUint8(offset++, str.charCodeAt(i));
+                }
+            }
+
+            function writeUint32(value) {
+                view.setUint32(offset, value, true);
+                offset += 4;
+            }
+
+            function writeUint16(value) {
+                view.setUint16(offset, value, true);
+                offset += 2;
+            }
+
+            writeString('RIFF');
+            writeUint32(36 + dataLength);
+            writeString('WAVE');
+            writeString('fmt ');
+            writeUint32(16);
+            writeUint16(1); // Audio format (1 for PCM)
+            writeUint16(1); // Number of channels
+            writeUint32(sampleRate);
+            writeUint32(sampleRate * 2); // Byte rate
+            writeUint16(2); // Block align
+            writeUint16(16); // Bits per sample
+            writeString('data');
+            writeUint32(dataLength);
+
+            for (let i = 0; i < pcmData.length; i++) {
+                view.setInt16(offset, pcmData[i], true);
+                offset += 2;
+            }
+
+            return new Blob([view], { type: 'audio/wav' });
+        }
+        
+        // Function to base64 decode
+        function base64ToArrayBuffer(base64) {
+          const binaryString = atob(base64);
+          const len = binaryString.length;
+          const bytes = new Uint8Array(len);
+          for (let i = 0; i < len; i++) {
+              bytes[i] = binaryString.charCodeAt(i);
+          }
+          return bytes.buffer;
+        }
+
+        // Function to play audio
+        async function playAudio(audioData, mimeType) {
+            if (audioContext) {
+                audioContext.close();
+            }
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            
+            const sampleRate = parseInt(mimeType.match(/rate=(\d+)/)[1], 10);
+            const pcmData = base64ToArrayBuffer(audioData);
+            const pcm16 = new Int16Array(pcmData);
+            const wavBlob = pcmToWav(pcm16, sampleRate);
+            
+            const audioUrl = URL.createObjectURL(wavBlob);
+            audioPlayer = new Audio(audioUrl);
+            
+            audioPlayer.onended = () => {
+                isAudioPlaying = false;
+                playAudioBtn.disabled = false;
+                pauseAudioBtn.disabled = true;
+            };
+
+            await audioPlayer.play();
+            isAudioPlaying = true;
+            playAudioBtn.disabled = true;
+            pauseAudioBtn.disabled = false;
+        }
+
+        // Function to call the Gemini API for text generation with choices
+        async function getStory(prompt) {
+            const apiKey = "";
+            let chatHistory = [];
+            chatHistory.push({ role: "user", parts: [{ text: prompt }] });
+            
+            const payload = {
+                contents: chatHistory,
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            "story": { "type": "STRING" },
+                            "choices": {
+                                "type": "ARRAY",
+                                "items": { "type": "STRING" }
+                            }
+                        }
+                    }
+                }
+            };
+            
+            let retryCount = 0;
+            const maxRetries = 5;
+            let response, result;
+
+            while (retryCount < maxRetries) {
+                try {
+                    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        if (response.status === 429) { // Too many requests
+                            const delay = Math.pow(2, retryCount) * 1000 + Math.random() * 1000;
+                            console.warn(`API call failed with status 429. Retrying in ${delay}ms...`);
+                            await new Promise(res => setTimeout(res, delay));
+                            retryCount++;
+                            continue;
+                        }
+                        throw new Error(`API error: ${response.status} ${response.statusText}`);
+                    }
+                    result = await response.json();
+                    break;
+                } catch (error) {
+                    if (retryCount >= maxRetries - 1) {
+                        console.error('API call failed after multiple retries:', error);
+                        throw error;
+                    }
+                    const delay = Math.pow(2, retryCount) * 1000 + Math.random() * 1000;
+                    console.warn(`API call failed. Retrying in ${delay}ms...`);
+                    await new Promise(res => setTimeout(res, delay));
+                    retryCount++;
+                }
+            }
+
+            if (result && result.candidates && result.candidates.length > 0 &&
+                result.candidates[0].content && result.candidates[0].content.parts &&
+                result.candidates[0].content.parts.length > 0) {
+                const json = result.candidates[0].content.parts[0].text;
+                return JSON.parse(json);
+            } else {
+                throw new Error("Invalid API response structure.");
+            }
+        }
+        
+        // Function to call the Gemini TTS API
+        async function getTTS(text) {
+            const apiKey = "";
+            const payload = {
+                contents: [{
+                    parts: [{ text: text }]
+                }],
+                generationConfig: {
+                    responseModalities: ["AUDIO"],
+                    speechConfig: {
+                        voiceConfig: {
+                            prebuiltVoiceConfig: { voiceName: "Puck" }
+                        }
+                    }
+                },
+                model: "gemini-2.5-flash-preview-tts"
+            };
+
+            let retryCount = 0;
+            const maxRetries = 5;
+            let response, result;
+
+            while (retryCount < maxRetries) {
+                try {
+                    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    if (!response.ok) {
+                        if (response.status === 429) { // Too many requests
+                            const delay = Math.pow(2, retryCount) * 1000 + Math.random() * 1000;
+                            console.warn(`TTS API call failed with status 429. Retrying in ${delay}ms...`);
+                            await new Promise(res => setTimeout(res, delay));
+                            retryCount++;
+                            continue;
+                        }
+                        throw new Error(`TTS API error: ${response.status} ${response.statusText}`);
+                    }
+                    result = await response.json();
+                    break;
+                } catch (error) {
+                    if (retryCount >= maxRetries - 1) {
+                        console.error('TTS API call failed after multiple retries:', error);
+                        throw error;
+                    }
+                    const delay = Math.pow(2, retryCount) * 1000 + Math.random() * 1000;
+                    console.warn(`TTS API call failed. Retrying in ${delay}ms...`);
+                    await new Promise(res => setTimeout(res, delay));
+                    retryCount++;
+                }
+            }
+
+            if (result && result.candidates && result.candidates.length > 0 &&
+                result.candidates[0].content && result.candidates[0].content.parts &&
+                result.candidates[0].content.parts.length > 0) {
+                const part = result.candidates[0].content.parts[0];
+                return {
+                    audioData: part.inlineData.data,
+                    mimeType: part.inlineData.mimeType
+                };
+            } else {
+                throw new Error("Invalid TTS API response structure.");
+            }
+        }
+        
+        // Function to call Gemini for a simple text response (e.g., summary, keywords)
+        async function getGeminiText(prompt) {
+            const apiKey = "";
+            let chatHistory = [{ role: "user", parts: [{ text: prompt }] }];
+            
+            const payload = { contents: chatHistory };
+            
+            let retryCount = 0;
+            const maxRetries = 5;
+            let response, result;
+
+            while (retryCount < maxRetries) {
+                try {
+                    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        if (response.status === 429) {
+                            const delay = Math.pow(2, retryCount) * 1000 + Math.random() * 1000;
+                            console.warn(`API call failed with status 429. Retrying in ${delay}ms...`);
+                            await new Promise(res => setTimeout(res, delay));
+                            retryCount++;
+                            continue;
+                        }
+                        throw new Error(`API error: ${response.status} ${response.statusText}`);
+                    }
+                    result = await response.json();
+                    break;
+                } catch (error) {
+                    if (retryCount >= maxRetries - 1) {
+                        console.error('API call failed after multiple retries:', error);
+                        throw error;
+                    }
+                    const delay = Math.pow(2, retryCount) * 1000 + Math.random() * 1000;
+                    console.warn(`API call failed. Retrying in ${delay}ms...`);
+                    await new Promise(res => setTimeout(res, delay));
+                    retryCount++;
+                }
+            }
+
+            if (result && result.candidates && result.candidates.length > 0 &&
+                result.candidates[0].content && result.candidates[0].content.parts &&
+                result.candidates[0].content.parts.length > 0) {
+                return result.candidates[0].content.parts[0].text;
+            } else {
+                throw new Error("Invalid API response structure.");
+            }
+        }
+        
+        // Function to save the story to Firestore
+        async function saveStory(story) {
+            if (!userId) {
+                console.error("User not authenticated. Cannot save story.");
+                return;
+            }
+            try {
+                const storyRef = doc(db, 'artifacts', appId, 'users', userId, 'stories', story.id);
+                await setDoc(storyRef, story, { merge: true });
+                console.log("Story saved to Firestore with ID:", story.id);
+            } catch (e) {
+                console.error("Error saving story: ", e);
+                showMessage("Failed to save story.", "error");
+            }
+        }
+        
+        // Function to load and display stories from Firestore
+        function loadStoriesFromFirestore() {
+            if (!userId) {
+                console.error("User not authenticated. Cannot load stories.");
+                return;
+            }
+            const storiesRef = collection(db, 'artifacts', appId, 'users', userId, 'stories');
+            onSnapshot(storiesRef, (snapshot) => {
+                storyList.innerHTML = '';
+                if (snapshot.empty) {
+                    noStoriesMessage.classList.remove('hidden');
+                } else {
+                    noStoriesMessage.classList.add('hidden');
+                    snapshot.forEach(doc => {
+                        const story = doc.data();
+                        const storyId = doc.id;
+                        const listItem = document.createElement('div');
+                        listItem.className = 'flex items-center justify-between p-4 bg-gray-100 rounded-xl shadow-md transition-transform duration-200 hover:scale-[1.02]';
+                        listItem.innerHTML = `
+                            <span class="text-gray-700 font-medium truncate">${story.title}</span>
+                            <div class="flex space-x-2">
+                                <button class="load-btn px-4 py-2 bg-indigo-500 text-white rounded-lg text-sm font-semibold hover:bg-indigo-600 transition" data-id="${storyId}">Load</button>
+                                <button class="delete-btn px-4 py-2 bg-red-500 text-white rounded-lg text-sm font-semibold hover:bg-red-600 transition" data-id="${storyId}">Delete</button>
+                            </div>
+                        `;
+                        storyList.appendChild(listItem);
+                    });
+                    
+                    document.querySelectorAll('.load-btn').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const id = btn.dataset.id;
+                            loadStory(id);
+                        });
+                    });
+                    
+                    document.querySelectorAll('.delete-btn').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const id = btn.dataset.id;
+                            deleteStory(id);
+                        });
+                    });
+                }
+            });
+        }
+        
+        // Function to load a specific story
+        async function loadStory(storyId) {
+            try {
+                const storyRef = doc(db, 'artifacts', appId, 'users', userId, 'stories', storyId);
+                const storySnapshot = await getDocs(storyRef);
+                const storyData = storySnapshot.docs[0].data();
+                
+                storyContainer.classList.remove('hidden');
+                storyContent.textContent = storyData.content;
+                currentStoryId = storyId;
+                
+                // Clear and display choices
+                choicesContainer.innerHTML = '';
+                if (storyData.choices && storyData.choices.length > 0) {
+                    storyData.choices.forEach(choice => {
+                        const choiceBtn = document.createElement('button');
+                        choiceBtn.textContent = choice;
+                        choiceBtn.className = 'w-full p-3 bg-blue-500 text-white rounded-xl font-semibold hover:bg-blue-600 transition duration-300 transform hover:scale-105';
+                        choiceBtn.addEventListener('click', () => continueStory(choice));
+                        choicesContainer.appendChild(choiceBtn);
+                    });
+                }
+                
+                showMessage(`Story "${storyData.title}" loaded!`, 'success');
+            } catch (e) {
+                console.error("Error loading story: ", e);
+                showMessage("Failed to load story.", "error");
+            }
+        }
+        
+        // Function to delete a story
+        async function deleteStory(storyId) {
+            try {
+                const storyRef = doc(db, 'artifacts', appId, 'users', userId, 'stories', storyId);
+                await deleteDoc(storyRef);
+                showMessage("Story deleted successfully.", 'success');
+            } catch (e) {
+                console.error("Error deleting story: ", e);
+                showMessage("Failed to delete story.", "error");
+            }
+        }
+
+        // Main function to generate or continue the story
+        async function generateOrContinue(prompt, isNewStory = true) {
+            generateStoryBtn.disabled = true;
+            loadingIndicator.classList.remove('hidden');
+            storyContainer.classList.add('hidden');
+            
+            if (audioPlayer) audioPlayer.pause();
+            playAudioBtn.disabled = true;
+            pauseAudioBtn.disabled = true;
+            
+            try {
+                const response = await getStory(prompt);
+                const storyText = response.story;
+                const choices = response.choices;
+                
+                let fullStory = storyText;
+                let title = 'My Story';
+                
+                if (isNewStory) {
+                    title = document.getElementById('mainCharacter').value.trim() || 'A New Story';
+                    currentStoryId = (userId || 'anon') + '-' + Date.now();
+                } else {
+                    const existingStory = storyContent.textContent;
+                    fullStory = existingStory + "\n\n" + storyText;
+                    storyContent.textContent = fullStory;
+                }
+                
+                const storyData = {
+                    id: currentStoryId,
+                    title: title,
+                    content: fullStory,
+                    choices: choices,
+                    createdAt: Date.now()
+                };
+                
+                await saveStory(storyData);
+                
+                storyContainer.classList.remove('hidden');
+                storyContent.textContent = fullStory;
+                
+                choicesContainer.innerHTML = '';
+                choices.forEach(choice => {
+                    const choiceBtn = document.createElement('button');
+                    choiceBtn.textContent = choice;
+                    choiceBtn.className = 'w-full p-3 bg-blue-500 text-white rounded-xl font-semibold hover:bg-blue-600 transition duration-300 transform hover:scale-105';
+                    choiceBtn.addEventListener('click', () => continueStory(choice));
+                    choicesContainer.appendChild(choiceBtn);
+                });
+                
+                const ttsResponse = await getTTS(storyText);
+                await playAudio(ttsResponse.audioData, ttsResponse.mimeType);
+
+                playAudioBtn.disabled = false;
+                pauseAudioBtn.disabled = false;
+                
+            } catch (e) {
+                console.error(e);
+                showMessage(`Failed to generate story: ${e.message}`, 'error');
+            } finally {
+                loadingIndicator.classList.add('hidden');
+                generateStoryBtn.disabled = false;
+            }
+        }
+        
+        async function continueStory(choice) {
+            const existingStory = storyContent.textContent;
+            const prompt = `The story so far: "${existingStory}". Now, continue the story based on the choice: "${choice}". Provide a new story segment and 2-3 new choices for what happens next.`;
+            await generateOrContinue(prompt, false);
+        }
+
+        // Event listeners
+        generateStoryBtn.addEventListener('click', async () => {
+            const character = mainCharacterInput.value.trim() || 'a brave hero';
+            const setting = settingInput.value.trim() || 'a wondrous kingdom';
+            const keywords = keywordsTextarea.value.trim() || 'an amazing adventure, a surprising discovery';
+            const moral = document.getElementById('moral').value.trim();
+            
+            let prompt = `Write a short, engaging children's story for a 1-year-old. The main character is "${character}", the setting is "${setting}", and it should include the following elements: ${keywords}. Provide a story segment that is about 100 words long. At the end of the story, provide 2-3 new choices for how the story can continue.
+            
+            ${moral ? 'The story should have a moral about: ' + moral : ''}
+            
+            Respond with a JSON object containing a "story" string and a "choices" array of strings. For example:
+            {
+              "story": "Once upon a time, there was a little adventurer named Lily...",
+              "choices": ["Explore the shimmering cave", "Follow the singing bird"]
+            }`;
+            
+            await generateOrContinue(prompt);
+        });
+
+        playAudioBtn.addEventListener('click', () => {
+            if (audioPlayer) {
+                audioPlayer.play();
+                isAudioPlaying = true;
+                playAudioBtn.disabled = true;
+                pauseAudioBtn.disabled = false;
+            }
+        });
+
+        pauseAudioBtn.addEventListener('click', () => {
+            if (audioPlayer) {
+                audioPlayer.pause();
+                isAudioPlaying = false;
+                playAudioBtn.disabled = false;
+                pauseAudioBtn.disabled = true;
+            }
+        });
+        
+        suggestKeywordsBtn.addEventListener('click', async () => {
+            const character = mainCharacterInput.value.trim();
+            const setting = settingInput.value.trim();
+            if (!character && !setting) {
+                showMessage("Please enter a main character or setting first.", 'info');
+                return;
+            }
+            
+            const prompt = `Based on a main character of "${character}" and a setting of "${setting}", suggest 5 engaging keywords or ideas for a children's story. Provide the response as a comma-separated list.`;
+            suggestKeywordsBtn.disabled = true;
+            loadingIndicator.classList.remove('hidden');
+            
+            try {
+                const keywords = await getGeminiText(prompt);
+                keywordsTextarea.value = keywords;
+                showMessage("Keywords suggested successfully!", 'success');
+            } catch (e) {
+                console.error(e);
+                showMessage("Failed to suggest keywords. Please try again.", 'error');
+            } finally {
+                suggestKeywordsBtn.disabled = false;
+                loadingIndicator.classList.add('hidden');
+            }
+        });
+        
+        summarizeStoryBtn.addEventListener('click', async () => {
+            const currentStory = storyContent.textContent.trim();
+            if (!currentStory) {
+                showMessage("There is no story to summarize.", 'info');
+                return;
+            }
+            
+            const prompt = `Summarize the following children's story in a single paragraph, suitable for a parent to quickly read. Story: "${currentStory}"`;
+            summarizeStoryBtn.disabled = true;
+            loadingIndicator.classList.remove('hidden');
+            
+            try {
+                const summary = await getGeminiText(prompt);
+                showMessage(summary, 'info');
+            } catch (e) {
+                console.error(e);
+                showMessage("Failed to summarize story. Please try again.", 'error');
+            } finally {
+                summarizeStoryBtn.disabled = false;
+                loadingIndicator.classList.add('hidden');
+            }
+        });
+    </script>
+</body>
+</html>
