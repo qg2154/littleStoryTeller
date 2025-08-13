@@ -227,7 +227,7 @@
 
         // Function to call the Gemini API for text generation with choices
         async function getStory(prompt) {
-            const apiKey = "";
+            const apiKey = "AIzaSyBoFGEbb0hpleIIsvxxBV1LOijRiLfSnFc";
             let chatHistory = [];
             chatHistory.push({ role: "user", parts: [{ text: prompt }] });
             
@@ -296,7 +296,7 @@
         
         // Function to call the Gemini TTS API
         async function getTTS(text) {
-            const apiKey = "";
+            const apiKey = "AIzaSyBoFGEbb0hpleIIsvxxBV1LOijRiLfSnFc";
             const payload = {
                 contents: [{
                     parts: [{ text: text }]
