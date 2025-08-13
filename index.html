@@ -363,6 +363,7 @@
         // Function to call Gemini for a simple text response (e.g., summary, keywords)
         async function getGeminiText(prompt) {
             const apiKey = "AIzaSyBoFGEbb0hpleIIsvxxBV1LOijRiLfSnFc";
+
             let chatHistory = [{ role: "user", parts: [{ text: prompt }] }];
             
             const payload = { contents: chatHistory };
